@@ -1,0 +1,7 @@
+app_name: "SoilHydraPredict"
+tagline: "ML-based soil hydraulic property prediction with uncertainty intervals"
+logo_path: "assets/logo.png"
+favicon_path: "assets/favicon.ico"
+primary_color: "#2E86AB"
+secondary_color: "#A23B72"
+footer_text: "© 2026 Your Lab. Built with Streamlit + scikit-learn."

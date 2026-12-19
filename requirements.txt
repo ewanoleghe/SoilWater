@@ -1,0 +1,14 @@
+numpy
+pandas
+scikit-learn
+xgboost
+lightgbm
+scipy
+joblib
+streamlit
+plotly
+pillow
+pyyaml
+matplotlib
+fpdf2
+requests

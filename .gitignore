@@ -1,0 +1,6 @@
+.venv/
+__pycache__/
+*.pyc
+models/*.pkl
+models/train_data.npz
+config/ai_settings.yaml
