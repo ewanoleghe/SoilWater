@@ -1,0 +1,46 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Git
+.git/
+.gitignore
+
+# Env
+.env
+.env.*
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# Local data / models (mounted at runtime, not baked into image)
+models/
+data/
+*.pkl
+*.npz
+*.csv
+*.xlsx
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Docs / build artefacts
+README.md
+*.log
+*.pdf
+
+# Docker itself
+Dockerfile
+docker-compose.yml
+.dockerignore
