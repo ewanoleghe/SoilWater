@@ -1,0 +1,54 @@
+services:
+  streamlit:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: soilhydrapredict:latest
+    container_name: soilhydra-streamlit
+    ports:
+      - "8501:8501"
+    volumes:
+      - ./models:/app/models
+      - ./data:/app/data
+    environment:
+      - STREAMLIT_SERVER_HEADLESS=true
+      - STREAMLIT_BROWSER_GATHER_USAGE_STATS=false
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8501/_stcore/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: soilhydrapredict:latest
+    container_name: soilhydra-api
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./models:/app/models
+      - ./data:/app/data
+      # API key file (read-only mount). Generate keys on the host with:
+      #     python -m api.auth generate --label "user@lab" --scope predict
+      # The file is re-read on every request, so new keys are picked up
+      # without restarting the container.
+      - ./api_keys.json:/app/api_keys.json:ro
+    environment:
+      - PYTHONPATH=/app/src:/app
+      - SOILHYDRA_API_KEYS_FILE=/app/api_keys.json
+      # Optional dev bypass (never set in production):
+      # - SOILHYDRA_API_KEY=shp_dev_only_change_me
+    command: ["api"]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+    depends_on:
+      - streamlit

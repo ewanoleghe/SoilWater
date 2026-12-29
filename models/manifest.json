@@ -1,0 +1,89 @@
+{
+  "manifest_version": "1.0",
+  "generated_at": "2026-12-29T02:01:29",
+  "model": {
+    "use_log_target": true,
+    "residual_std": 0.6035820715362371,
+    "model_hash": "410e372c2bbc12b1",
+    "train_data_hash": "1b2e7a0008ab8d16"
+  },
+  "dataset": {
+    "n_rows": 8726,
+    "n_features": 6,
+    "feature_names": [
+      "sand",
+      "silt",
+      "clay",
+      "bd",
+      "om",
+      "ph"
+    ],
+    "X_hash": "ddaefd06cac713ed",
+    "y_hash": "084fea82cda6d81a",
+    "y_min": 4.32e-06,
+    "y_max": 841.0,
+    "y_mean": 19.85757116697138,
+    "y_std": 30.877192039874465
+  },
+  "feature_ranges": {
+    "sand": {
+      "min": 0.0,
+      "max": 100.0,
+      "mean": 74.80761476644625
+    },
+    "silt": {
+      "min": 0.0,
+      "max": 94.5,
+      "mean": 12.547847276609982
+    },
+    "clay": {
+      "min": 0.0,
+      "max": 93.4,
+      "mean": 12.612998878328135
+    },
+    "bd": {
+      "min": 0.19,
+      "max": 2.09,
+      "mean": 1.4984021315608527
+    },
+    "om": {
+      "min": 0.0099992,
+      "max": 40.3416,
+      "mean": 1.0636909701247
+    },
+    "ph": {
+      "min": 2.8,
+      "max": 9.2,
+      "mean": 5.418171556268622
+    }
+  },
+  "metrics": {
+    "r2": 0.41506508495192274,
+    "rmse": 22.671856022244082,
+    "mae": 10.429787565725496,
+    "bias": -5.651152420159433,
+    "coverage_95": 0.9576174112256587,
+    "n": 1746
+  },
+  "environment": {
+    "python": "3.14.4",
+    "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.43",
+    "processor": "unknown"
+  },
+  "extra": {
+    "pi_method": "split_conformal_plus_normality_fallback",
+    "pi_conformal_quantiles": {
+      "0.8": 0.651975779322024,
+      "0.9": 0.9888972369787614,
+      "0.95": 1.2811792643628057,
+      "0.99": 2.25035067277292
+    },
+    "validation_split": "random_80_20_seed_42",
+    "cv": null,
+    "nested_cv": null,
+    "n_complete_rows": 8726,
+    "n_total_rows": 8726,
+    "target_column": "ksat",
+    "data_path": "data/my_soil_data.csv"
+  }
+}

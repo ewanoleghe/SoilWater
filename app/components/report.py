@@ -1,3 +1,4 @@
+import json
 import os
 import tempfile
 from datetime import datetime
@@ -9,7 +10,16 @@ import numpy as np
 from fpdf import FPDF
 
 from soil_hydraulics import van_genuchten_k, van_genuchten_theta
+from soil_hydraulics.transport import (
+    adr_1d_analytic,
+    retardation_factor,
+    attachment_factor,
+    is_particulate_phase,
+    is_napl_phase,
+    phase_advisory,
+)
 from soil_hydraulics.ai_agents import build_report_context, generate_narrative
+from soil_hydraulics.manifest import load_manifest, manifest_summary
 
 FEATURE_ORDER = ["sand", "silt", "clay", "bd", "om", "ph", "ec", "wc"]
 DEFAULT_VG = (0.02, 0.45, 0.02, 1.5)
@@ -31,6 +41,9 @@ class ReportPDF(FPDF):
         self.cell(0, 10, f"Page {self.page_no()}", align="C")
 
 
+# ─────────────────────────────────────────────────────────────
+# helpers
+# ─────────────────────────────────────────────────────────────
 def _y_upper_linear(values, pad=0.1):
     finite = [v for v in values if v is not None and np.isfinite(v)]
     if not finite:
@@ -384,12 +397,247 @@ def _print_narrative(pdf, text: str):
     pdf.ln(2)
 
 
+# ── reproducibility manifest page ──
+def _render_reproducibility_page(pdf):
+    """Add a Reproducibility page to the PDF if manifest.json exists."""
+    try:
+        models_dir = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+            "models",
+        )
+        manifest = load_manifest(models_dir)
+    except Exception:
+        manifest = None
+
+    if manifest is None:
+        return
+
+    pdf.add_page()
+    pdf.set_font("Helvetica", "B", 13)
+    pdf.set_x(pdf.l_margin)
+    pdf.cell(0, 8, "Reproducibility Manifest", ln=True)
+    pdf.ln(1)
+
+    pdf.set_font("Helvetica", "I", 8)
+    pdf.set_x(pdf.l_margin)
+    pdf.multi_cell(
+        pdf.epw, 4.5,
+        _ascii(
+            "This record identifies the exact model, dataset, and software "
+            "environment used to produce this report. Cite it alongside the "
+            "report so results can be reproduced."
+        ),
+    )
+    pdf.ln(3)
+
+    summary = manifest_summary(manifest)
+    _print_table(
+        pdf,
+        ["Field", "Value"],
+        [[k, str(v)] for k, v in summary.items()],
+        col_widths=[60, 130],
+        header_fill=(46, 134, 171),
+    )
+    pdf.ln(3)
+
+    # Full JSON in a small monospace block
+    pdf.set_font("Courier", "", 7)
+    pdf.set_x(pdf.l_margin)
+    try:
+        pretty = json.dumps(manifest, indent=2)
+    except Exception:
+        pretty = str(manifest)
+    if len(pretty) > 4000:
+        pretty = pretty[:4000] + "\n... (truncated; see models/manifest.json)"
+    pdf.multi_cell(pdf.epw, 3.5, _ascii(pretty))
+
+
+# ── transport ──
+def _make_transport_png(
+    contaminant, phase, R, lam, D, v_mid, v_lo, v_hi,
+    distance, t_max, c0, confidence,
+    attachment_k=None,
+):
+    """
+    Two-panel PNG: breakthrough curve + concentration profile.
+    Works for dissolved and particulate phases.
+    """
+    fig, axes = plt.subplots(1, 2, figsize=(13, 4), dpi=150, facecolor="white")
+
+    t = np.linspace(1e-3, t_max, 300)
+    if phase in ("solid", "microplastic", "nanoparticle"):
+        from soil_hydraulics.transport import particle_transport_1d
+        attach = attachment_k if attachment_k is not None else 0.0
+        C_mid, _ = particle_transport_1d(
+            distance, t, v_mid, D, attachment_k=attach, lam=lam, c0=c0
+        )
+        C_lo, _ = particle_transport_1d(
+            distance, t, v_lo, D, attachment_k=attach, lam=lam, c0=c0
+        )
+        C_hi, _ = particle_transport_1d(
+            distance, t, v_hi, D, attachment_k=attach, lam=lam, c0=c0
+        )
+    else:
+        C_mid = adr_1d_analytic(distance, t, v_mid, D, R, lam, c0)
+        C_lo = adr_1d_analytic(distance, t, v_lo, D, R, lam, c0)
+        C_hi = adr_1d_analytic(distance, t, v_hi, D, R, lam, c0)
+
+    ax = axes[0]
+    ax.fill_between(t, C_lo, C_hi, color="gray", alpha=0.25,
+                    label=f"{int(confidence*100)}% PI")
+    ax.plot(t, C_mid, color="black", lw=2, label="C(t)")
+    ax.set_xlabel("Time (h)")
+    ax.set_ylabel(f"Concentration at x = {distance:.0f} cm")
+    ax.set_title(f"Breakthrough — {_ascii(contaminant)}", fontsize=9)
+    ax.grid(False)
+    ax.legend(fontsize=7)
+
+    x = np.linspace(0.0, max(distance * 3.0, 100.0), 200)
+    t_eval = max(t_max * 0.5, 1.0)
+    t_arr = np.full_like(x, t_eval)
+    if phase in ("solid", "microplastic", "nanoparticle"):
+        attach = attachment_k if attachment_k is not None else 0.0
+        from soil_hydraulics.transport import particle_transport_1d
+        Cx_mid, _ = particle_transport_1d(
+            x, t_arr, v_mid, D, attachment_k=attach, lam=lam, c0=c0
+        )
+        Cx_lo, _ = particle_transport_1d(
+            x, t_arr, v_lo, D, attachment_k=attach, lam=lam, c0=c0
+        )
+        Cx_hi, _ = particle_transport_1d(
+            x, t_arr, v_hi, D, attachment_k=attach, lam=lam, c0=c0
+        )
+    else:
+        Cx_mid = adr_1d_analytic(x, t_arr, v_mid, D, R, lam, c0)
+        Cx_lo = adr_1d_analytic(x, t_arr, v_lo, D, R, lam, c0)
+        Cx_hi = adr_1d_analytic(x, t_arr, v_hi, D, R, lam, c0)
+
+    ax = axes[1]
+    ax.fill_between(x, Cx_lo, Cx_hi, color="gray", alpha=0.25,
+                    label=f"{int(confidence*100)}% PI")
+    ax.plot(x, Cx_mid, color="black", lw=2, label="C(x)")
+    ax.set_xlabel("Distance x (cm)")
+    ax.set_ylabel("Concentration")
+    ax.set_title(
+        f"Profile at t = {t_eval:.0f} h — {_ascii(contaminant)}", fontsize=9
+    )
+    ax.grid(False)
+    ax.legend(fontsize=7)
+
+    fig.tight_layout()
+    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".png")
+    fig.savefig(tmp.name, facecolor="white", bbox_inches="tight")
+    plt.close(fig)
+    return tmp.name
+
+
+def _render_transport_section_in_pdf(
+    pdf, transport_state, confidence
+):
+    if transport_state is None:
+        return
+
+    contaminant = transport_state.get("contaminant", "")
+    phase = transport_state.get("phase", "dissolved")
+    R = transport_state.get("R", 1.0)
+    lam = transport_state.get("lam", 0.0)
+    D = transport_state.get("D", 1.0)
+    v = transport_state.get("v", 0.0)
+    v_lo = transport_state.get("v_lo", v)
+    v_hi = transport_state.get("v_hi", v)
+    distance = transport_state.get("distance", 500.0)
+    t_max = transport_state.get("t_max", 720.0)
+    c0 = transport_state.get("c0", 10.0)
+    tt = transport_state.get("travel_time_h", 0.0)
+    pl = transport_state.get("plume_length_cm", 0.0)
+    bt_metrics = transport_state.get("bt_metrics")
+    attachment_k = None
+
+    custom = transport_state.get("custom_contaminants") or {}
+    if contaminant in custom:
+        attachment_k = custom[contaminant].get("attachment_k")
+
+    pdf.add_page()
+    pdf.set_font("Helvetica", "B", 13)
+    pdf.set_x(pdf.l_margin)
+    pdf.cell(0, 8, "Contaminant Fate & Transport", ln=True)
+    pdf.ln(1)
+
+    pdf.set_font("Helvetica", "", 9)
+    pdf.set_x(pdf.l_margin)
+    pdf.multi_cell(
+        pdf.epw, 5,
+        _ascii(
+            f"Contaminant: {contaminant} | Phase: {phase} | "
+            f"Kd: {transport_state.get('kd', 0):.2f} cm3/g | "
+            f"R: {R:.2f} | lambda: {lam:.3e} 1/h"
+        ),
+    )
+    pdf.ln(1)
+
+    advisory = phase_advisory(phase)
+    if advisory:
+        pdf.set_font("Helvetica", "I", 8)
+        pdf.set_x(pdf.l_margin)
+        pdf.multi_cell(pdf.epw, 4.5, _ascii(advisory))
+        pdf.ln(2)
+
+    pdf.set_font("Helvetica", "B", 10)
+    pdf.set_x(pdf.l_margin)
+    pdf.cell(0, 6, "Key transport metrics", ln=True)
+    pdf.ln(1)
+    _print_table(
+        pdf,
+        ["v (cm/h)", "Travel time (h)", "Plume length (cm)", "D (cm2/h)"],
+        [[
+            f"{v:.3f}",
+            f"{tt:.1f} ({tt/24:.2f} d)",
+            f"{pl:.1f}",
+            f"{D:.2f}",
+        ]],
+        col_widths=[45, 55, 50, 40],
+    )
+    pdf.ln(3)
+
+    if bt_metrics is not None:
+        pdf.set_font("Helvetica", "B", 10)
+        pdf.set_x(pdf.l_margin)
+        pdf.cell(0, 6, "Fit to observed breakthrough data", ln=True)
+        pdf.ln(1)
+        nse_val = bt_metrics.get("nse")
+        nse_str = "-" if nse_val is None else f"{nse_val:.3f}"
+        _print_table(
+            pdf,
+            ["N obs", "RMSE", "NSE", "PI coverage"],
+            [[
+                f"{bt_metrics.get('n', 0)}",
+                f"{bt_metrics.get('rmse', 0):.3f}",
+                nse_str,
+                f"{bt_metrics.get('coverage', 0)*100:.1f}%",
+            ]],
+            col_widths=[35, 50, 50, 55],
+        )
+        pdf.ln(3)
+
+    png = _make_transport_png(
+        contaminant, phase, R, lam, D, v, v_lo, v_hi,
+        distance, t_max, c0, confidence,
+        attachment_k=attachment_k,
+    )
+    if png:
+        try:
+            pdf.image(png, x=10, w=190)
+        finally:
+            os.unlink(png)
+
+
 def build_report_pdf(
     brand, inputs, confidence, pred, lo, hi, residual_std, model,
     wrc_data=None, batch_samples=None, batch_preds=None,
     report_mode="full", use_wrc_params=False, overlay_train=False,
     X_train=None, y_train=None, ai_settings=None, ai_narrative=None,
     ai_error=None,
+    transport_state=None,
 ):
     pdf = ReportPDF()
     pdf.add_page()
@@ -660,6 +908,12 @@ def build_report_pdf(
             finally:
                 os.unlink(png_3d_wrc)
 
+    if transport_state is not None:
+        _render_transport_section_in_pdf(pdf, transport_state, confidence)
+
+    # ── Reproducibility manifest page ──
+    _render_reproducibility_page(pdf)
+
     pdf.ln(2)
     pdf.set_font("Helvetica", "I", 8)
     pdf.set_x(pdf.l_margin)
@@ -673,6 +927,7 @@ def render_export_section(
     wrc_data=None, batch_results=None, batch_preds=None,
     use_wrc_params=False, overlay_train=False,
     X_train=None, y_train=None, ai_settings=None,
+    transport_state=None,
 ):
     import streamlit as st
 
@@ -681,6 +936,7 @@ def render_export_section(
     has_single = True
     has_batch = bool(batch_results)
     has_wrc = wrc_data is not None
+    has_transport = transport_state is not None
 
     options = []
     if has_single:
@@ -689,7 +945,7 @@ def render_export_section(
         options.append("Batch Samples Report")
     if has_wrc:
         options.append("Time-Series WRC Report")
-    if sum([has_single, has_batch, has_wrc]) > 1:
+    if sum([has_single, has_batch, has_wrc, has_transport]) > 1:
         options.append("Full Combined Report")
 
     current = st.session_state.get("report_mode_choice")
@@ -722,9 +978,15 @@ def render_export_section(
             f"(`{ai_settings.get('model', '')}`)."
         )
 
+    if has_transport:
+        st.caption(
+            "✓ Contaminant transport section will be included "
+            "(breakthrough curve + profile + fit metrics)."
+        )
+
     st.caption(
         f"Selected mode: **{choice}**. "
-        + ("Unavailable sections are automatically excluded." if len(options) < 4 else "")
+        + ("Unavailable sections are automatically excluded." if len(options) < 5 else "")
     )
 
     if st.button("Generate PDF report", type="primary"):
@@ -765,6 +1027,7 @@ def render_export_section(
             ai_settings=ai_settings,
             ai_narrative=ai_narrative,
             ai_error=ai_error,
+            transport_state=transport_state,
         )
         st.download_button(
             label="⬇️ Download PDF",

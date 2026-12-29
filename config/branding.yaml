@@ -1,7 +1,9 @@
-app_name: "SoilHydraPredict"
-tagline: "ML-based soil hydraulic property prediction with uncertainty intervals"
+app_name: "SoilHydraPredict"                     # or SoilFatePredict / SoilHydroTransport
+tagline: "An intelligent soil hydraulic modelling and research platform."
 logo_path: "assets/logo.png"
 favicon_path: "assets/favicon.ico"
 primary_color: "#2E86AB"
 secondary_color: "#A23B72"
-footer_text: "© 2026 Your Lab. Built with Streamlit + scikit-learn."
+footer_text: "© Ewan Oleghe 2026 Your Lab. Built with Streamlit + scikit-learn."
+
+# An integrated scientific computing platform combining ensemble machine learning, uncertainty quantification and established soil-water physics to predict hydraulic properties, analyze water retention behaviour and generate reproducible scientific reports.

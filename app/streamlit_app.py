@@ -21,8 +21,15 @@ from components.report import render_export_section
 from components.wrc import render_wrc_section
 from components.batch import render_batch_uploader, match_samples_to_wrc
 from components.settings import render_settings_page, load_ai_settings
+# ── transport ──
+from components.transport import render_transport_section, _make_transport_fig
+# ── premium additions ──
+from components.validation import render_validation_section
+from components.calibration import render_calibration_section
+from components.interpret import render_interpret_section
 
-FEATURE_ORDER = ["sand", "silt", "clay", "bd", "om", "ph", "ec", "wc"]
+# FEATURE_ORDER = ["sand", "silt", "clay", "bd", "om", "ph", "ec", "wc"]
+FEATURE_ORDER = ["sand", "silt", "clay", "bd", "om", "ph"]   # dropped ec, wc
 MIN_ROWS = 20
 DEFAULT_VG = (0.02, 0.45, 0.02, 1.5)
 
@@ -68,8 +75,9 @@ def _back_to_top_button():
 st.markdown('<div id="top"></div>', unsafe_allow_html=True)
 
 
+# ── Version-aware asset loading ─────────────────────────────
 @st.cache_resource
-def load_assets():
+def _load_current_assets():
     model_full = EnsembleModel.load(os.path.join(PROJECT_ROOT, "models"))
     model_flag = bool(getattr(model_full, "use_log_target", False))
     data_path = os.path.join(PROJECT_ROOT, "models", "train_data.npz")
@@ -87,13 +95,50 @@ def load_assets():
     return model_full, None, None, None, model_flag
 
 
+@st.cache_resource
+def _load_versioned_assets(version_id: str):
+    from soil_hydraulics.registry import load_version_model
+    model, td, use_log = load_version_model(
+        version_id, os.path.join(PROJECT_ROOT, "models")
+    )
+    if td is not None:
+        return model, td["X"], td["y"], td["mask"], use_log
+    return model, None, None, None, use_log
+
+
+def load_assets(selected_version):
+    if selected_version and selected_version != "__current__":
+        return _load_versioned_assets(selected_version)
+    return _load_current_assets()
+
+
+# ── Sidebar: brand + Navigation + Model Version + Soil Properties ──
+inputs, confidence, page, selected_version = render_sidebar(brand, logo)
+
+if page.startswith("⚙️"):
+    render_settings_page(brand)
+    st.stop()
+
+# Load the chosen model version (or current models/)
 try:
-    model_full, X_train, y_train, train_mask, USE_LOG_TARGET = load_assets()
+    model_full, X_train, y_train, train_mask, USE_LOG_TARGET = load_assets(selected_version)
 except Exception as e:
     import traceback
-    st.error(f"Model not found. Run `python train_data.py` first. ({e})")
+    st.error(
+        f"Model not found. Run `python train_data.py` first. "
+        f"(version={selected_version}, error={e})"
+    )
     st.code(traceback.format_exc())
     st.stop()
+
+# Banner when a non-current version is selected
+if selected_version and selected_version != "__current__":
+    st.warning(
+        f"⚠️ Viewing **version {selected_version}**. "
+        "Predictions, validation, calibration, and PDF export all use this "
+        "snapshot, not `models/`. Switch back to 'Current' in the sidebar to "
+        "return to the default model."
+    )
 
 
 @st.cache_resource
@@ -116,13 +161,6 @@ def get_model_for_features(active_keys: tuple):
         X_train[rows_ok][:, idx], y_train[rows_ok]
     )
 
-
-# ── Sidebar: brand + Navigation + Soil Properties ────────────
-inputs, confidence, page = render_sidebar(brand, logo)
-
-if page.startswith("⚙️"):
-    render_settings_page(brand)
-    st.stop()
 
 ai_settings = load_ai_settings()
 
@@ -485,12 +523,31 @@ def _csv_download_button(df, label, file_name):
     )
 
 
+# ── Ksat class badge ──
+def _ksat_class(ksat_cm_h: float):
+    """Return (label, emoji, color) for the Ksat class."""
+    if ksat_cm_h < 0.01:
+        return ("Very low", "🔴", "#C73E1D")
+    if ksat_cm_h < 0.1:
+        return ("Low", "🟠", "#F18F01")
+    if ksat_cm_h < 1.0:
+        return ("Moderate", "🟡", "#E0B000")
+    if ksat_cm_h < 10.0:
+        return ("High", "🟢", "#6BAA75")
+    return ("Very high", "🟢", "#2E86AB")
+
+
 active_batch_or_wrc = batch_results if batch_results else wrc_only_results
 st.markdown("#### Results View")
+# ── premium results views ──
 results_options = [
     "📊 Single Sample Results",
     f"📈 Batch / Treatment Results ({len(active_batch_or_wrc)})",
     "💧 Time-Series WRC Plots",
+    "🧪 Contaminant Transport",
+    "✅ Model Validation",
+    "📐 PI Calibration",
+    "🔍 Interpretability",
 ]
 if st.session_state.results_section_pills not in results_options:
     st.session_state.results_section_pills = results_options[0]
@@ -510,6 +567,15 @@ if results_section == "📊 Single Sample Results":
     c1.metric("Ksat Prediction (cm/h)", f"{pred:.3f}")
     c2.metric(f"{int(confidence*100)}% PI Lower", f"{lo:.3f}")
     c3.metric(f"{int(confidence*100)}% PI Upper", f"{hi:.3f}")
+
+    # ── Ksat class badge ──
+    class_label, class_emoji, class_color = _ksat_class(pred)
+    st.markdown(
+        f"<div style='display:inline-block;padding:6px 14px;border-radius:999px;"
+        f"background:{class_color};color:white;font-weight:600;font-size:0.95rem;'>"
+        f"{class_emoji} Ksat class: {class_label}</div>",
+        unsafe_allow_html=True,
+    )
 
     if USE_LOG_TARGET:
         st.info(
@@ -557,6 +623,7 @@ if results_section == "📊 Single Sample Results":
         "PI_lower_cm_h": lo,
         "PI_upper_cm_h": hi,
         "confidence_level": confidence,
+        "ksat_class": class_label,
     }])
     _csv_download_button(
         single_df,
@@ -582,6 +649,7 @@ elif results_section.startswith("📈 Batch"):
         for r in active_batch_or_wrc:
             f = r["features"]
             tr = r.get("treatment") if use_wrc_params else None
+            cls_label, cls_emoji, _ = _ksat_class(r["pred"])
             table_rows.append({
                 "Sample": r["name"],
                 "Matched WRC": r.get("treatment_display") or "—",
@@ -589,6 +657,7 @@ elif results_section.startswith("📈 Batch"):
                 "Silt (%)": f.get("silt"),
                 "Clay (%)": f.get("clay"),
                 "Ksat (cm/h)": round(r["pred"], 3),
+                "Class": f"{cls_emoji} {cls_label}",
                 f"PI Lower ({int(confidence*100)}%)": round(r["lo"], 3),
                 f"PI Upper ({int(confidence*100)}%)": round(r["hi"], 3),
                 "WRC θr": f"{tr['theta_r']:.3f}" if tr else "—",
@@ -604,6 +673,7 @@ elif results_section.startswith("📈 Batch"):
                 **{k: r["features"].get(k) for k in FEATURE_ORDER},
                 "matched_wrc": r.get("treatment_display"),
                 "ksat_cm_h": r["pred"],
+                "ksat_class": _ksat_class(r["pred"])[0],
                 "pi_lower_cm_h": r["lo"],
                 "pi_upper_cm_h": r["hi"],
                 "theta_r": r["treatment"]["theta_r"] if r.get("treatment") else None,
@@ -1080,7 +1150,7 @@ elif results_section == "💧 Time-Series WRC Plots":
         else:
             st.info(
                 "Time-series `theta*` columns contain only water-retention measurements "
-                "(no sand/silt/clay/bd/om/ph/ec/wc), so a per-treatment 3D Ksat surface "
+                "(no sand/silt/clay/bd/om/ph), so a per-treatment 3D Ksat surface "
                 "requires a matching **Batch Samples** CSV. Showing the sidebar sample surface."
             )
             st.markdown("#### 3D Ksat Surface (Sidebar Sample)")
@@ -1091,6 +1161,90 @@ elif results_section == "💧 Time-Series WRC Plots":
                 ),
                 use_container_width=True,
             )
+
+# ── transport results view ──────────────────────────────
+elif results_section == "🧪 Contaminant Transport":
+    st.subheader("Contaminant Fate & Transport")
+    st.caption(
+        "Uses the predicted Ksat and its PI band as the flow velocity driver. "
+        "Retardation R = 1 + (ρb/θ)·Kd. Decay uses a first-order rate from the "
+        "contaminant half-life."
+    )
+
+    transport_state = render_transport_section(
+        pred_ksat=pred,
+        lo_ksat=lo,
+        hi_ksat=hi,
+        inputs=inputs,
+        confidence=confidence,
+    )
+
+    if transport_state is not None:
+        # ── remember transport state for PDF export ──
+        st.session_state["transport_state"] = transport_state
+
+        # ── Breakthrough curve CSV ──────────────────────────
+        bt_df = pd.DataFrame({
+            "time_h": transport_state["t"],
+            "C_mid": transport_state["C_mid"],
+            "C_lo": transport_state["C_lo"],
+            "C_hi": transport_state["C_hi"],
+        })
+        _csv_download_button(
+            bt_df,
+            "⬇️ Download Breakthrough Curve (CSV)",
+            "breakthrough_curve.csv",
+        )
+
+        # ── Profile CSV ─────────────────────────────────────
+        prof_df = pd.DataFrame({
+            "distance_cm": transport_state["x_grid"],
+            "C_mid": transport_state["Cx_mid"],
+            "C_lo": transport_state["Cx_lo"],
+            "C_hi": transport_state["Cx_hi"],
+        })
+        _csv_download_button(
+            prof_df,
+            "⬇️ Download Concentration Profile (CSV)",
+            "concentration_profile.csv",
+        )
+
+        # ── Uploaded observations (if any) ──────────────────
+        obs_df = transport_state.get("observed_bt_df")
+        if obs_df is not None and not obs_df.empty:
+            _csv_download_button(
+                obs_df,
+                "⬇️ Download Uploaded Observations (CSV)",
+                "breakthrough_observations.csv",
+            )
+
+        # ── Custom contaminant table (if any) ───────────────
+        custom = transport_state.get("custom_contaminants") or {}
+        if custom:
+            custom_df = pd.DataFrame([
+                {"name": k, **v} for k, v in custom.items()
+            ])
+            _csv_download_button(
+                custom_df,
+                "⬇️ Download Custom Contaminant Table (CSV)",
+                "custom_contaminants.csv",
+            )
+
+# ── premium validation / calibration / interpretability views ──
+elif results_section == "✅ Model Validation":
+    render_validation_section(
+        model_full, X_train, y_train, use_log=USE_LOG_TARGET
+    )
+
+elif results_section == "📐 PI Calibration":
+    render_calibration_section(
+        model_full, X_train, y_train, use_log=USE_LOG_TARGET
+    )
+
+elif results_section == "🔍 Interpretability":
+    render_interpret_section(
+        model, inputs, active_keys, use_log=USE_LOG_TARGET
+    )
 
 with st.expander("⬇️ Export Data Used in Plots (CSV)"):
     if X_train is not None and y_train is not None:
@@ -1142,6 +1296,9 @@ with st.expander("Uncertainty Calibration Report"):
     - **Training rows used**: {n_used}
     """)
 
+# ── pass transport_state to PDF export ──
+transport_state_for_pdf = st.session_state.get("transport_state", None)
+
 render_export_section(
     brand, inputs, confidence, pred, lo, hi,
     model.residual_std, model,
@@ -1153,6 +1310,7 @@ render_export_section(
     X_train=X_train,
     y_train=y_train,
     ai_settings=ai_settings,
+    transport_state=transport_state_for_pdf,
 )
 
 _back_to_top_button()

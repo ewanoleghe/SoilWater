@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-FEATURE_ORDER = ["sand", "silt", "clay", "bd", "om", "ph", "ec", "wc"]
+FEATURE_ORDER = ["sand", "silt", "clay", "bd", "om", "ph"]
 
 
 def _make_batch_template(n_samples: int = 3) -> bytes:
@@ -14,10 +14,8 @@ def _make_batch_template(n_samples: int = 3) -> bytes:
         "silt":   [25.0, 40.0, 40.0][:n_samples],
         "clay":   [10.0, 20.0, 40.0][:n_samples],
         "bd":     [1.55, 1.40, 1.25][:n_samples],
-        "wc":     [18.0, 25.0, 34.0][:n_samples],
         "om":     [1.2, 2.1, 3.8][:n_samples],
         "ph":     [7.1, 6.8, 6.2][:n_samples],
-        "ec":     [0.8, 1.2, 2.4][:n_samples],
     })
     buf = io.StringIO()
     df.to_csv(buf, index=False)
@@ -31,10 +29,8 @@ def _make_batch_sample_unknown_optional() -> bytes:
         "silt":   [20.0, 45.0],
         "clay":   [10.0, 20.0],
         "bd":     [1.58, 1.36],
-        "wc":     [16.0, 28.0],
         "om":     [1.0, None],
         "ph":     [7.0, None],
-        "ec":     [0.9, None],
     })
     buf = io.StringIO()
     df.to_csv(buf, index=False)
@@ -55,8 +51,8 @@ def _show_batch_guide():
         "K(h) curves, and generate one 3D texture-surface plot per sample."
     )
     st.info(
-        "**Static properties belong in this file** (`sand, silt, clay, bd, wc`, plus "
-        "optional `om, ph, ec`). Leave optional cells **blank** if unknown for a sample — "
+        "**Static properties belong in this file** (`sand, silt, clay, bd`, plus "
+        "optional `om, ph`). Leave optional cells **blank** if unknown for a sample — "
         "the app will automatically exclude them for that sample.\n\n"
         "**Linking to time-series WRC:** Name your time-series treatment columns "
         "`theta_<sample>` (e.g. `theta_S1`, `theta_S2`) or `theta1`, `theta2`, ... "
@@ -78,7 +74,7 @@ def _show_batch_guide():
             "<div style='background:#A23B7215;border-left:4px solid #A23B72;"
             "padding:10px 12px;border-radius:6px;'>"
             "<div style='font-weight:700;color:#A23B72;'>Required</div>"
-            "<div style='font-size:0.82rem;color:#444;'>sand, silt, clay, bd, wc "
+            "<div style='font-size:0.82rem;color:#444;'>sand, silt, clay, bd "
             "(sand+silt+clay = 100)</div></div>",
             unsafe_allow_html=True,
         )
@@ -87,7 +83,7 @@ def _show_batch_guide():
             "<div style='background:#F18F0115;border-left:4px solid #F18F01;"
             "padding:10px 12px;border-radius:6px;'>"
             "<div style='font-weight:700;color:#B26A00;'>Optional</div>"
-            "<div style='font-size:0.82rem;color:#444;'>om (%), ph, ec (dS/m)</div></div>",
+            "<div style='font-size:0.82rem;color:#444;'>om (%), ph</div></div>",
             unsafe_allow_html=True,
         )
     with c4:
@@ -95,8 +91,7 @@ def _show_batch_guide():
             "<div style='background:#6BAA7515;border-left:4px solid #6BAA75;"
             "padding:10px 12px;border-radius:6px;'>"
             "<div style='font-weight:700;color:#3B6E45;'>Units</div>"
-            "<div style='font-size:0.82rem;color:#444;'>BD: g/cm³ · WC: % · "
-            "OM: % · EC: dS/m</div></div>",
+            "<div style='font-size:0.82rem;color:#444;'>BD: g/cm³ · OM: %</div></div>",
             unsafe_allow_html=True,
         )
 
@@ -108,20 +103,19 @@ def _show_batch_guide():
         "silt":   [25.0, 40.0, 40.0],
         "clay":   [10.0, 20.0, 40.0],
         "bd":     [1.55, 1.40, 1.25],
-        "wc":     [18.0, 25.0, 34.0],
         "om":     [1.2, 2.1, 3.8],
         "ph":     [7.1, 6.8, 6.2],
-        "ec":     [0.8, 1.2, 2.4],
     })
     st.dataframe(example, use_container_width=True, hide_index=True)
 
     with st.expander("Rules & validation checks", expanded=True):
         st.markdown(
             """
-            - **Required columns**: `sand`, `silt`, `clay`, `bd`, `wc`.
-            - **Optional columns**: `sample` (label), `om`, `ph`, `ec` (leave blank if unknown).
+            - **Required columns**: `sand`, `silt`, `clay`, `bd`.
+            - **Optional columns**: `sample` (label), `om`, `ph` (leave blank if unknown).
+            - **Extra columns**: `wc` or `ec` are ignored by the current 6-feature model.
             - **Texture rule**: `sand + silt + clay` must sum to **100** (tolerance ±1%).
-            - **Per-row exclusion**: If a row has blank `om`, `ph`, or `ec`, that feature is
+            - **Per-row exclusion**: If a row has blank `om` or `ph`, that feature is
               automatically excluded when predicting that specific sample.
             - **Minimum data**: at least 20 training rows must exist with the active features;
               otherwise the app warns instead of silently imputing.
@@ -144,7 +138,7 @@ def _show_batch_guide():
         )
     with dl2:
         st.download_button(
-            label="⬇️ Download sample with unknown OM/pH/EC",
+            label="⬇️ Download sample with unknown OM/pH",
             data=_make_batch_sample_unknown_optional(),
             file_name="batch_samples_unknown_optional.csv",
             mime="text/csv",
@@ -158,8 +152,8 @@ def render_batch_uploader():
         with col_title:
             st.markdown("### 📦 Batch Samples (Optional)")
             st.caption(
-                "Upload multiple soil samples at once (`sample, sand, silt, clay, bd, wc` + "
-                "optional `om, ph, ec`). Leave optional cells blank if unknown."
+                "Upload multiple soil samples at once (`sample, sand, silt, clay, bd` + "
+                "optional `om, ph`). Leave optional cells blank if unknown."
             )
         with col_btn:
             if st.button("ⓘ Batch format guide", use_container_width=True, key="batch_guide_btn"):
@@ -187,7 +181,7 @@ def render_batch_uploader():
         df.columns = [str(c).strip().lower() for c in df.columns]
         sample_col = detect_sample_col(df)
 
-        required_base = ["sand", "silt", "clay", "bd", "wc"]
+        required_base = ["sand", "silt", "clay", "bd"]
         missing_base = [c for c in required_base if c not in df.columns]
         if missing_base:
             st.error(
@@ -209,7 +203,7 @@ def render_batch_uploader():
                     "Check texture percentages."
                 )
 
-        detected_optional = [c for c in ("om", "ph", "ec") if c in df.columns]
+        detected_optional = [c for c in ("om", "ph") if c in df.columns]
         total_badges = len(required_base) + len(detected_optional) + (1 if sample_col else 0)
         badges = st.columns(min(total_badges, 8))
         idx = 0
