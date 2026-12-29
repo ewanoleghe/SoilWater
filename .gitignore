@@ -3,4 +3,4 @@ __pycache__/
 *.pyc
 models/*.pkl
 models/train_data.npz
-config/ai_settings.yaml
+config/ai_settings.yamlmodels/versions/*/ensemble.pkl
