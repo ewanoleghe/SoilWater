@@ -1,0 +1,8 @@
+provider: ollama
+base_url: http://localhost:11434
+model: granite4.2:3b
+api_key: ''
+temperature: 0.2
+max_tokens: 2500
+include_in_pdf: true
+system_prompt: ''
